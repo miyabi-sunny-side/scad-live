@@ -37,8 +37,8 @@ RustEmbed がその生成物を binary に埋め込み、`/static/`から配信�
 release profile は次の設定を使います。
 `opt-level = 3`、`lto = false`、`codegen-units = 16`、`strip = true`です。
 サイズの最小化より Rust のビルド待ち時間を優先します。
-OpenSCAD 自体のレンダリング設定は変更しません。CI では host 向けの lint/test
-と、配布用の Linux musl 向け release build をそれぞれ実行します。
+OpenSCAD 自体のレンダリング設定は変更しません。format・lint・test は手元で
+通し、release workflow は配布用の Linux musl 向け release build だけを実行します。
 
 frontend を変更したときは、必ず `npm run build` の後に Rust binary も再ビルド
 してください。Cargo は `client/dist/` だけの変更では再コンパイルしないことが
@@ -149,9 +149,11 @@ docker build -t scad-live:dev .
 sh tests/smoke-image.sh
 ```
 
+tag の前に、[テスト](#テスト)の format・lint・test・E2E・smoke test と
+上記の image の smoke test を手元で通します。GitHub Actions はこれらを実行しません。
 `Cargo.toml`のversionと一致する厳密な`vMAJOR.MINOR.PATCH`タグをpushします。
-GitHub Actionsがformat、lint、test、production build、smoke testを実行します。
-成功した場合だけGitHub Releaseを作成し、imageのsmoke testを通ったimageを公開します。tag だけを先に作らず、
+GitHub Actionsがproduction build、tag と版・`--version` の照合、梱包を行い、
+GitHub Releaseとimageを公開します。tag だけを先に作らず、
 version 変更を含む verified commit を tag の対象にしてください。
 
 ```sh

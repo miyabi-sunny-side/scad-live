@@ -25,7 +25,6 @@ grep -Fq 'contents: write' "$workflow" || fail 'release job cannot create a GitH
 grep -Fq "github.event_name == 'push' && github.ref_type == 'tag'" "$workflow" ||
   fail 'manual dispatch can publish a GitHub Release'
 grep -Fq 'scripts/package-release.sh' "$workflow" || fail 'workflow bypasses the tested packager'
-grep -Fq 'SCAD_LIVE_BIN=' "$workflow" || fail 'packaged binary is not smoke-tested'
 grep -Fq 'gh release create' "$workflow" || fail 'workflow does not publish a GitHub Release'
 grep -Fq -- '--verify-tag' "$workflow" || fail 'release creation does not verify the pushed tag'
 grep -Fq 'GH_REPO:' "$workflow" || fail 'release job cannot resolve the repository without checkout'

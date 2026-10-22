@@ -22,6 +22,9 @@ pub struct Paths {
 }
 
 impl Config {
+    /// # Errors
+    ///
+    /// Fails when the file cannot be read or is not a valid config.
     pub fn load(path: &Path) -> Result<Self> {
         let text = std::fs::read_to_string(path)
             .with_context(|| format!("could not read config file {}", path.display()))?;
@@ -32,6 +35,7 @@ impl Config {
 
 /// Relative override values are anchored to the base camp, not the process
 /// cwd; `Path::join` keeps absolute overrides untouched.
+#[must_use]
 pub fn resolve(base: &Path, config: &Config) -> Paths {
     let anchor = |value: &Option<PathBuf>, name: &str| match value {
         Some(path) => base.join(path),

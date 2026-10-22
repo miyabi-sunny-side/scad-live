@@ -48,11 +48,14 @@ struct ModelEvent {
     path: String,
 }
 
+/// # Errors
+///
+/// Fails when `dist` cannot be prepared or watched, or the listener fails.
 pub async fn run(dist: PathBuf, address: (IpAddr, u16)) -> Result<()> {
     std::fs::create_dir_all(&dist)?;
     let dist = std::fs::canonicalize(dist)?;
     let (events, _) = broadcast::channel(128);
-    let _watcher = watch_dist(dist.clone(), events.clone())?;
+    let _watcher = watch_dist(&dist, events.clone())?;
     let app = app(dist, events);
     let listener = tokio::net::TcpListener::bind(SocketAddr::from(address)).await?;
     eprintln!("viewer listening on http://{}", listener.local_addr()?);
@@ -153,9 +156,8 @@ async fn model(State(state): State<AppState>, AxumPath(path): AxumPath<String>) 
         return StatusCode::FORBIDDEN.into_response();
     }
     let requested = state.dist.join(relative);
-    let canonical_root = match tokio::fs::canonicalize(&*state.dist).await {
-        Ok(path) => path,
-        Err(_) => return StatusCode::NOT_FOUND.into_response(),
+    let Ok(canonical_root) = tokio::fs::canonicalize(&*state.dist).await else {
+        return StatusCode::NOT_FOUND.into_response();
     };
     let canonical = match tokio::fs::canonicalize(&requested).await {
         Ok(path) => path,
@@ -186,7 +188,9 @@ async fn sse(
 ) -> Sse<impl futures_util::Stream<Item = Result<Event, Infallible>>> {
     let stream = BroadcastStream::new(state.events.subscribe()).filter_map(|message| async move {
         match message {
-            Ok(event) => Some(Ok(Event::default().json_data(event).unwrap())),
+            Ok(event) => Some(Ok(Event::default()
+                .json_data(event)
+                .expect("ModelEvent has only string fields, so it always serializes"))),
             Err(_) => None,
         }
     });
@@ -195,10 +199,10 @@ async fn sse(
 }
 
 fn watch_dist(
-    dist: PathBuf,
+    dist: &Path,
     sender: broadcast::Sender<ModelEvent>,
 ) -> notify::Result<Debouncer<RecommendedWatcher, RecommendedCache>> {
-    let root = dist.clone();
+    let root = dist.to_path_buf();
     let mut watcher = new_debouncer(
         Duration::from_millis(300),
         None,
@@ -206,7 +210,7 @@ fn watch_dist(
             let Ok(events) = result else { return };
             let mut changes: BTreeMap<String, &'static str> = BTreeMap::new();
             for event in events {
-                let Some(kind) = classify_event(&event.kind) else {
+                let Some(kind) = classify_event(event.kind) else {
                     continue;
                 };
                 for path in &event.paths {
@@ -231,11 +235,11 @@ fn watch_dist(
             }
         },
     )?;
-    watcher.watch(&dist, RecursiveMode::Recursive)?;
+    watcher.watch(dist, RecursiveMode::Recursive)?;
     Ok(watcher)
 }
 
-fn classify_event(kind: &EventKind) -> Option<&'static str> {
+fn classify_event(kind: EventKind) -> Option<&'static str> {
     match kind {
         EventKind::Create(_) => Some("add"),
         EventKind::Modify(_) | EventKind::Access(AccessKind::Close(AccessMode::Write)) => {
@@ -259,6 +263,12 @@ mod tests {
     use super::*;
     use axum::{body::to_bytes, http::Request};
     use tower::ServiceExt;
+
+    fn has_extension(path: &str, extension: &str) -> bool {
+        Path::new(path)
+            .extension()
+            .is_some_and(|actual| actual.eq_ignore_ascii_case(extension))
+    }
 
     fn fixture() -> (tempfile::TempDir, Router) {
         let dir = tempfile::tempdir().unwrap();
@@ -361,17 +371,17 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(post.status(), StatusCode::METHOD_NOT_ALLOWED);
-        let embedded: Vec<_> = Assets::iter().map(|path| path.into_owned()).collect();
+        let embedded: Vec<_> = Assets::iter().map(std::borrow::Cow::into_owned).collect();
         assert!(embedded.iter().any(|path| path == "index.html"));
         assert!(
             embedded
                 .iter()
-                .any(|path| path.starts_with("static/") && path.ends_with(".js"))
+                .any(|path| path.starts_with("static/") && has_extension(path, "js"))
         );
         assert!(
             embedded
                 .iter()
-                .any(|path| path.starts_with("static/") && path.ends_with(".css"))
+                .any(|path| path.starts_with("static/") && has_extension(path, "css"))
         );
         for uri in std::iter::once("/".to_string()).chain(
             embedded
@@ -382,11 +392,11 @@ mod tests {
             let response = request(app.clone(), &uri).await;
             assert_eq!(response.status(), StatusCode::OK, "{uri}");
             assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
-            let expected = if uri.ends_with(".js") {
+            let expected = if has_extension(&uri, "js") {
                 "text/javascript"
-            } else if uri.ends_with(".css") {
+            } else if has_extension(&uri, "css") {
                 "text/css"
-            } else if uri.ends_with(".svg") {
+            } else if has_extension(&uri, "svg") {
                 "image/svg+xml"
             } else {
                 "text/html"
@@ -442,7 +452,7 @@ mod tests {
         assert!(is_hidden(Path::new("dist/.scad-live-tmp/a.3mf"), root));
         assert!(!is_hidden(Path::new("dist/nested/a.3mf"), root));
         assert_eq!(
-            classify_event(&EventKind::Access(AccessKind::Close(AccessMode::Write))),
+            classify_event(EventKind::Access(AccessKind::Close(AccessMode::Write))),
             Some("change")
         );
     }

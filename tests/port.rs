@@ -20,10 +20,11 @@ impl Drop for Process {
 
 fn command(base: &std::path::Path) -> Command {
     let bin = base.join("bin");
-    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&bin).expect("create stub bin directory");
     let openscad = bin.join("openscad");
-    std::fs::write(&openscad, "#!/bin/sh\nexit 0\n").unwrap();
-    std::fs::set_permissions(&openscad, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(&openscad, "#!/bin/sh\nexit 0\n").expect("write stub openscad");
+    std::fs::set_permissions(&openscad, std::fs::Permissions::from_mode(0o755))
+        .expect("make stub openscad executable");
     let mut command = Command::new(env!("CARGO_BIN_EXE_scad-live"));
     command.arg(base).env("PATH", bin);
     command
@@ -50,12 +51,11 @@ fn port_selects_the_api_listener_and_legacy_settings_are_ignored() {
     let mut stream = (0..100)
         .find_map(|_| {
             assert!(process.0.try_wait().unwrap().is_none(), "server exited");
-            match TcpStream::connect(("127.0.0.1", port)) {
-                Ok(stream) => Some(stream),
-                Err(_) => {
-                    thread::sleep(Duration::from_millis(20));
-                    None
-                }
+            if let Ok(stream) = TcpStream::connect(("127.0.0.1", port)) {
+                Some(stream)
+            } else {
+                thread::sleep(Duration::from_millis(20));
+                None
             }
         })
         .expect("server did not listen on PORT");

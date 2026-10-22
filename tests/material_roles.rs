@@ -2,14 +2,24 @@ use scad_live::watch::render_one;
 use std::io::{Cursor, Read};
 
 fn model_xml(bytes: &[u8]) -> String {
-    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).expect("output is a 3MF zip");
     let mut xml = String::new();
     archive
         .by_name("3D/3dmodel.model")
-        .unwrap()
+        .expect("3MF has a Core model")
         .read_to_string(&mut xml)
-        .unwrap();
+        .expect("Core model is UTF-8");
     xml
+}
+
+fn assert_close(actual: [f64; 3], expected: [f64; 3]) {
+    assert!(
+        actual
+            .iter()
+            .zip(expected)
+            .all(|(actual, expected)| (actual - expected).abs() < 1e-9),
+        "{actual:?} != {expected:?}"
+    );
 }
 
 #[tokio::test]
@@ -57,21 +67,21 @@ async fn actual_openscad_preserves_roles_coordinates_and_last_success() {
                 max[axis] = max[axis].max(value);
             }
         }
-        assert_eq!(
+        assert_close(
             min,
             if role == "primary" {
                 [0., 0., 0.]
             } else {
                 [10., 0., 0.]
-            }
+            },
         );
-        assert_eq!(
+        assert_close(
             max,
             if role == "primary" {
                 [10., 10., 2.]
             } else {
                 [20., 10., 2.]
-            }
+            },
         );
     }
     assert_eq!(bases.len(), 2);

@@ -1,4 +1,7 @@
-use std::io::{Cursor, Read, Write};
+use std::{
+    fmt::Write as _,
+    io::{Cursor, Read, Write},
+};
 
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
@@ -15,6 +18,7 @@ pub enum Role {
 }
 
 impl Role {
+    #[must_use]
     pub fn name(self) -> &'static str {
         match self {
             Self::Primary => "primary",
@@ -23,6 +27,9 @@ impl Role {
     }
 }
 
+/// # Errors
+///
+/// Fails when the declaration is repeated, malformed, empty or duplicated.
 pub fn declaration(log: &str) -> Result<Option<Vec<Role>>> {
     let mut declared = None;
     for line in log.lines() {
@@ -47,9 +54,13 @@ pub fn declaration(log: &str) -> Result<Option<Vec<Role>>> {
     Ok(declared)
 }
 
-/// Read the single mesh exported by OpenSCAD. Newer releases attach their own
-/// basematerials via pid/pindex/p1; drop them because package() assigns the
+/// Read the single mesh exported by `OpenSCAD`. Newer releases attach their own
+/// basematerials via `pid`/`pindex`/`p1`; drop them because `package()` assigns the
 /// role materials. Do not silently flatten a different structure or transform.
+///
+/// # Errors
+///
+/// Fails when the 3MF is oversized, malformed or not a single plain mesh.
 pub fn mesh_xml(bytes: &[u8]) -> Result<String> {
     ensure!(
         bytes.len() as u64 <= MAX_MODEL_BYTES,
@@ -127,7 +138,7 @@ pub fn mesh_xml(bytes: &[u8]) -> Result<String> {
                 text.parse::<f64>()?.is_finite(),
                 "non-finite vertex coordinate"
             );
-            out.push_str(&format!(r#" {axis}="{text}""#));
+            write!(out, r#" {axis}="{text}""#)?;
         }
         out.push_str("/>");
     }
@@ -140,7 +151,7 @@ pub fn mesh_xml(bytes: &[u8]) -> Result<String> {
                 .context("missing triangle index")?
                 .parse()?;
             ensure!(value < vertices.len(), "triangle index outside vertices");
-            out.push_str(&format!(r#" {index}="{value}""#));
+            write!(out, r#" {index}="{value}""#)?;
         }
         out.push_str("/>");
     }
@@ -150,6 +161,10 @@ pub fn mesh_xml(bytes: &[u8]) -> Result<String> {
 
 /// Package role meshes without moving any vertex. Only mesh objects carry
 /// material defaults; the assembly groups all roles into one printable item.
+///
+/// # Errors
+///
+/// Fails when the roles are not one or two distinct ones, or zipping fails.
 pub fn package(parts: &[(Role, String)]) -> Result<Vec<u8>> {
     ensure!(
         !parts.is_empty() && parts.len() <= 2,
@@ -168,29 +183,30 @@ pub fn package(parts: &[(Role, String)]) -> Result<Vec<u8>> {
             Role::Primary => "#DBE955FF",
             Role::Secondary => "#75C8E8FF",
         };
-        xml.push_str(&format!(
+        write!(
+            xml,
             r#"<base name="{}" displaycolor="{color}"/>"#,
             role.name()
-        ));
+        )?;
     }
     xml.push_str("</basematerials>");
     for (index, (role, mesh)) in parts.iter().enumerate() {
-        xml.push_str(&format!(
+        write!(
+            xml,
             r#"<object id="{}" type="model" name="{}" pid="1" pindex="{index}">{mesh}</object>"#,
             index + 2,
             role.name()
-        ));
+        )?;
     }
     let assembly = parts.len() + 2;
-    xml.push_str(&format!(
-        r#"<object id="{assembly}" type="model"><components>"#
-    ));
+    write!(xml, r#"<object id="{assembly}" type="model"><components>"#)?;
     for index in 0..parts.len() {
-        xml.push_str(&format!(r#"<component objectid="{}"/>"#, index + 2));
+        write!(xml, r#"<component objectid="{}"/>"#, index + 2)?;
     }
-    xml.push_str(&format!(
+    write!(
+        xml,
         r#"</components></object></resources><build><item objectid="{assembly}"/></build></model>"#
-    ));
+    )?;
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     for (name, content) in [
         (

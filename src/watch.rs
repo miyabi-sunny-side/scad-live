@@ -15,8 +15,11 @@ use tokio::process::Command;
 use walkdir::WalkDir;
 
 const DEBOUNCE: Duration = Duration::from_millis(350);
-const RENDER_TIMEOUT: Duration = Duration::from_secs(120);
+const RENDER_TIMEOUT: Duration = Duration::from_mins(2);
 
+/// # Errors
+///
+/// Fails when a directory cannot be created or resolved, or watching fails.
 pub async fn run(projects: PathBuf, modules: PathBuf, dist: PathBuf) -> Result<()> {
     std::fs::create_dir_all(&projects)?;
     std::fs::create_dir_all(&modules)?;
@@ -45,7 +48,7 @@ pub async fn run(projects: PathBuf, modules: PathBuf, dist: PathBuf) -> Result<(
             }
         };
         let module_changed = events.iter().any(|event| {
-            is_source_mutation(&event.kind)
+            is_source_mutation(event.kind)
                 && event
                     .paths
                     .iter()
@@ -72,7 +75,7 @@ where
 {
     let mut paths = BTreeSet::new();
     for event in events {
-        if !is_source_mutation(&event.kind) {
+        if !is_source_mutation(event.kind) {
             continue;
         }
         for path in &event.paths {
@@ -112,7 +115,7 @@ fn is_scad(path: &Path) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("scad"))
 }
 
-fn is_source_mutation(kind: &EventKind) -> bool {
+fn is_source_mutation(kind: EventKind) -> bool {
     matches!(
         kind,
         EventKind::Create(_)
@@ -122,6 +125,9 @@ fn is_source_mutation(kind: &EventKind) -> bool {
     )
 }
 
+/// # Errors
+///
+/// Fails when `source` is outside `projects` or not a plain relative path.
 pub fn output_path(projects: &Path, dist: &Path, source: &Path) -> Result<PathBuf> {
     let relative = source
         .strip_prefix(projects)
@@ -154,6 +160,9 @@ async fn render_all(projects: &Path, dist: &Path) {
     }
 }
 
+/// # Errors
+///
+/// Fails when `OpenSCAD` or the material declaration fails, or the output cannot be written.
 pub async fn render_one(source: &Path, output: &Path) -> Result<()> {
     let parent = output.parent().context("output has no parent")?;
     let staging = parent.join(".scad-live-tmp");
@@ -282,21 +291,21 @@ mod tests {
     fn accepts_mutations_but_rejects_source_reads() {
         use notify::event::{CreateKind, DataChange, ModifyKind, RemoveKind};
 
-        assert!(is_source_mutation(&EventKind::Create(CreateKind::File)));
-        assert!(is_source_mutation(&EventKind::Modify(ModifyKind::Data(
+        assert!(is_source_mutation(EventKind::Create(CreateKind::File)));
+        assert!(is_source_mutation(EventKind::Modify(ModifyKind::Data(
             DataChange::Content
         ))));
-        assert!(is_source_mutation(&EventKind::Remove(RemoveKind::File)));
-        assert!(is_source_mutation(&EventKind::Access(AccessKind::Close(
+        assert!(is_source_mutation(EventKind::Remove(RemoveKind::File)));
+        assert!(is_source_mutation(EventKind::Access(AccessKind::Close(
             AccessMode::Write
         ))));
-        assert!(!is_source_mutation(&EventKind::Access(AccessKind::Open(
+        assert!(!is_source_mutation(EventKind::Access(AccessKind::Open(
             AccessMode::Read
         ))));
-        assert!(!is_source_mutation(&EventKind::Access(AccessKind::Close(
+        assert!(!is_source_mutation(EventKind::Access(AccessKind::Close(
             AccessMode::Read
         ))));
-        assert!(!is_source_mutation(&EventKind::Access(AccessKind::Read)));
+        assert!(!is_source_mutation(EventKind::Access(AccessKind::Read)));
     }
 
     #[test]

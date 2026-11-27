@@ -363,12 +363,15 @@ shape.
 
 Review this contract for meaning and valid references after editing it.
 
-The existing Playwright suite exercises the primary flow in Chromium, including
-theme resolution, responsive overflow, minimum selector height, state changes,
-focus and camera retention, reduced motion, and renderer pixel ratio:
+The jsdom suite exercises the primary flow, including state changes, focus and
+camera retention, reduced motion, and renderer pixel ratio. The browser suite
+drives the real binary in Chromium (`chrome-headless-shell`) for theme
+resolution, responsive overflow, minimum selector height, and the Tab order:
 
 ```sh
-npm run test:e2e
+npm test
+npm run build
+cargo test --test page
 ```
 
 It does not directly assert every design detail below. These are the standing

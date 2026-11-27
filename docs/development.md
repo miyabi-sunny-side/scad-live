@@ -7,8 +7,10 @@
 
 - Rust toolchain（Cargo を含む）。この crate は Rust 2024 edition を使用します。
 - Node.js と npm。Svelte viewer の検査と production bundle の生成に使用します。
-- `openscad` コマンド。watcher と smoke test が子プロセスとして起動します。
-- E2E テストを実行する場合のみ Playwright の Chromium。
+- `openscad` コマンド。watcher、smoke test、実 OpenSCAD を使う Rust のテストが子プロセスとして起動します。
+- Python 3。`bin/browser` が、ブラウザのテストで使う Chrome for Testing の
+  `chrome-headless-shell` と同じ版の `chromedriver` を、初回だけ
+  `${XDG_CACHE_HOME:-~/.cache}/chrome-for-testing/<版>/` へ取得します。
 
 ## ビルド
 
@@ -23,7 +25,7 @@ openscad --version
 npm ci
 npm run format:check
 npm run check
-npm run test:unit
+npm test
 npm run build
 touch src/server.rs
 cargo build --release
@@ -52,7 +54,7 @@ production と同じ bundle を Rust server で確認する手順を標準とし
 ```sh
 npm run format:check
 npm run check
-npm run test:unit
+npm test
 npm run build
 touch src/server.rs
 PORT=8080 cargo run -- tests/fixtures
@@ -64,34 +66,38 @@ PORT=8080 cargo run -- tests/fixtures
 
 ## テスト
 
-frontend の format、Svelte 5 runes、型、unit test、production build を検証します。
+frontend の format、Svelte 5 runes、型、jsdom のテスト、production build を検証します。
+`npm test` は `client/src/` の `*.test.js` を vitest と jsdom で実行します。viewer の
+文言、選択と URL、picker の操作、SSE による更新、3D scene の状態を、WebGL の
+renderer だけを代役にして、偽の server の応答で確かめます。
 
 ```sh
 npm ci
 npm run format:check
 npm run check
-npm run test:unit
+npm test
 npm run build
 ```
 
 Rustのテストは、パスの対応、設定の解決、失敗時の既存3MF保持を検証します。
-モデルAPI、埋め込みアセット、配信パスの境界も対象です。
+モデルAPI、埋め込みアセット、配信パスの境界も対象です。`tests/page.rs` は
+ブラウザの engine でしか確かめられない事を、実 binary と 1 つの
+`chrome-headless-shell` で順に検証します。文字の大きさ、配置と幅、テーマの色、
+テーマの切替で読み直す WebGL の scene、Tab の順、読み込む資源、実 OpenSCAD による
+SCAD 保存後の再生成が対象です。server と `chromedriver` は OS が選んだ空き port で
+起動し、base camp は一時ディレクトリに置きます。debug build の binary は
+`client/dist/` を実行時に読むため、先に `npm run build` を実行してください。
 
 ```sh
+npm run build
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test --all-targets
+python3 -B bin/test_browser.py
 ```
 
-Playwright E2E は viewer の初期表示、選択復元、空状態、SSE 更新、camera 保持を
-Chromium で検証します。初回だけ browser を用意してください。E2E は
-`npm run build` と Rust server の起動を自動で行い、test server を
-`127.0.0.1:18080` で使用します。
-
-```sh
-npx playwright install chromium
-npm run test:e2e
-```
+`cargo test --test page -- <語>` は題に語を含むテストだけを実行します。
+`SHOTS=<ディレクトリ>` を付けると、材料の役割を表示した画面の画像を保存します。
 
 smoke testでは、release binaryにfrontendが埋め込まれることを確認します。
 `/static/*`、favicon、モデルAPIの配信も確かめます。
@@ -128,7 +134,7 @@ PORT=18082 cargo run -- /tmp/material-example
 ```
 
 `cargo test --test material_roles`は実OpenSCADで単色と2材料を生成し、材料参照・
-頂点座標・失敗時の既存ファイル保持を確かめます。ブラウザE2Eは、同じ表示色・
+頂点座標・失敗時の既存ファイル保持を確かめます。`cargo test --test page`は、同じ表示色・
 入替えたパレットと数値IDでも役割を識別し、実SCAD更新・失敗・削除とSSEを検証します。
 [共通規約](https://github.com/miyabisun/3d-cad-data/blob/main/docs/multi-material.md)が
 SCAD・scad-live・OrcaServer間の材料キーと座標系を定めています。
@@ -149,7 +155,7 @@ docker build -t scad-live:dev .
 sh tests/smoke-image.sh
 ```
 
-tag の前に、[テスト](#テスト)の format・lint・test・E2E・smoke test と
+tag の前に、[テスト](#テスト)の format・lint・test・smoke test と
 上記の image の smoke test を手元で通します。GitHub Actions はこれらを実行しません。
 `Cargo.toml`のversionと一致する厳密な`vMAJOR.MINOR.PATCH`タグをpushします。
 GitHub Actionsがproduction build、tag と版・`--version` の照合、梱包を行い、

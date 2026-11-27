@@ -84,6 +84,11 @@ const allowedBootstrapLookup = (file, node, method) =>
   node.arguments.length === 1 &&
   node.arguments[0]?.value === 'app';
 
+// The tests in jsdom look at the document and stand in for what jsdom lacks, so they reach the
+// DOM as the page itself must not.
+const isTestCode = (file) =>
+  file.endsWith('.test.js') || file.includes('/client/src/testing/');
+
 const inspectJavaScript = (file, program, svelteScript = false) => {
   visit(program, (node) => {
     if (node.type === 'LabeledStatement' && node.label?.name === '$')
@@ -111,6 +116,7 @@ const inspectJavaScript = (file, program, svelteScript = false) => {
       }
     }
 
+    if (isTestCode(file)) return;
     if (
       node.type === 'AssignmentExpression' &&
       node.left.type === 'MemberExpression'

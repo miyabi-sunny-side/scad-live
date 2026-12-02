@@ -113,7 +113,8 @@ const click = async (element) => {
 const fill = (element, value) =>
   fireEvent.input(element, { target: { value } });
 
-const key = (element, name) => fireEvent.keyDown(element, { key: name });
+const key = (element, name, init = {}) =>
+  fireEvent.keyDown(element, { key: name, ...init });
 
 const openPicker = async () => {
   await until(() => expect($('#models').disabled).toBe(false));
@@ -627,6 +628,126 @@ test('browses nested directories and cancels with Escape', async () => {
   expect($('#model-picker').open).toBe(false);
   expect(document.activeElement).toBe($('#models'));
   expect(modelValue()).toBe('box.3mf');
+});
+
+test('filters directories match-only, clears query and keeps focus on dir click', async () => {
+  site.files.set('clamp/mug-holder/mug_holder.3mf', BOX);
+  site.files.set('gridfinity-bin/4u/2x4.3mf', BOX);
+  site.files.set('gridfinity-bin/9u/2x4.3mf', BOX);
+  open('/clamp/mug-holder/mug_holder.3mf');
+  await state('Ready');
+
+  await openPicker();
+  // Starts in dirs pane with sticky ../ at the top
+  expect($('.pane.dirs.pane-active')).not.toBeNull();
+  expect($('#model-dirs [data-kind="parent"]')).not.toBeNull();
+
+  // Single input narrows directories (match-only) and files (dimmed) together
+  await fill($('#model-search'), 'grid 9u');
+  expect($('#model-dirs [data-kind="parent"]')).toBeNull();
+  const dirRows = $$('#model-dirs [data-kind="dir"]');
+  expect(dirRows.map((row) => row.dataset.dir)).toEqual(['gridfinity-bin/9u']);
+  expect($$('#model-results [data-matched="true"]')).toHaveLength(0);
+  expect($$('#model-results [data-matched="false"]')).toHaveLength(1);
+
+  // Clicking a directory clears the query, keeps focus on input, and moves active pane to files
+  await click(dirRows[0]);
+  expect($('#model-search').value).toBe('');
+  expect(document.activeElement).toBe($('#model-search'));
+  expect($('.pane.files.pane-active')).not.toBeNull();
+  expect(
+    $$('#model-results [data-kind="file"]').map((r) => r.dataset.path),
+  ).toEqual(['gridfinity-bin/9u/2x4.3mf']);
+  await key($('#model-search'), 'Escape');
+});
+
+test('navigates directories and files with Ctrl+J/K/H/L, Tab, and repeated ../ Enter', async () => {
+  site.files.set('gridfinity-bin/goods/cable-holder/divider_3.3mf', BOX);
+  site.files.set('gridfinity-bin/goods/card_case.3mf', BOX);
+  site.files.set('gridfinity-bin/4u/2x4.3mf', BOX);
+  site.files.set('trash-can/lid.3mf', BOX);
+  open('/gridfinity-bin/goods/cable-holder/divider_3.3mf');
+  await state('Ready');
+
+  await openPicker();
+  expect($('.pane.dirs.pane-active')).not.toBeNull();
+  expect($('#model-dirs [data-kind="parent"].active')).not.toBeNull();
+
+  // Repeated Enter on ../ steps up parent -> grandparent while staying on dirs pane
+  await key($('#model-search'), 'Enter');
+  expect(
+    $('#model-dirs [data-dir="gridfinity-bin/goods"].current'),
+  ).not.toBeNull();
+  expect($('.pane.dirs.pane-active')).not.toBeNull();
+  expect($('#model-dirs [data-kind="parent"].active')).not.toBeNull();
+
+  await key($('#model-search'), 'Enter');
+  expect($('#model-dirs [data-dir="gridfinity-bin"].current')).not.toBeNull();
+  expect($('.pane.dirs.pane-active')).not.toBeNull();
+
+  // Ctrl+J / Ctrl+K move through directories and prevent browser defaults
+  const ctrlJAllowed = await key($('#model-search'), 'j', { ctrlKey: true });
+  expect(ctrlJAllowed).toBe(false);
+  expect($('#model-dirs [data-dir=""].active')).not.toBeNull();
+
+  // Ctrl+L switches to files pane; Ctrl+H returns to dirs pane (idempotent)
+  await key($('#model-search'), 'l', { ctrlKey: true });
+  expect($('.pane.files.pane-active')).not.toBeNull();
+  await key($('#model-search'), 'h', { ctrlKey: true });
+  await key($('#model-search'), 'h', { ctrlKey: true });
+  expect($('.pane.dirs.pane-active')).not.toBeNull();
+
+  // Tab toggles between dirs and files
+  await key($('#model-search'), 'Tab');
+  expect($('.pane.files.pane-active')).not.toBeNull();
+  await key($('#model-search'), 'Tab');
+  expect($('.pane.dirs.pane-active')).not.toBeNull();
+
+  // Type another directory, press Enter to switch scope & clear query -> lands on files pane
+  await fill($('#model-search'), 'trash');
+  expect($('#model-dirs [data-dir="trash-can"].active')).not.toBeNull();
+  await key($('#model-search'), 'Enter');
+  expect($('#model-search').value).toBe('');
+  expect($('.pane.files.pane-active')).not.toBeNull();
+  expect(
+    $('#model-results [data-path="trash-can/lid.3mf"].active'),
+  ).not.toBeNull();
+
+  // IME composition does not hijack Enter
+  await key($('#model-search'), 'Enter', { isComposing: true });
+  expect($('#model-picker').open).toBe(true);
+
+  // Confirming file closes picker and selects the model
+  await key($('#model-search'), 'Enter');
+  expect($('#model-picker').open).toBe(false);
+  await until(() => expect(modelValue()).toBe('trash-can/lid.3mf'));
+  expect(pathname()).toBe('/trash-can/lid.3mf');
+});
+
+test('auto-falls back to the opposite pane when the active pane has zero matches', async () => {
+  site.files.set('gridfinity-bin/4u/2x4.3mf', BOX);
+  site.files.set('gridfinity-bin/4u/3x5.3mf', BOX);
+  site.files.set('trash-can/lid.3mf', BOX);
+  open('/gridfinity-bin/4u/2x4.3mf');
+  await state('Ready');
+
+  await openPicker();
+  expect($('.pane.dirs.pane-active')).not.toBeNull();
+  // Typing a filename with no matching directory falls back to files pane
+  await fill($('#model-search'), '3x5');
+  expect($$('#model-dirs [data-kind="dir"]')).toHaveLength(0);
+  expect($('.pane.files.pane-active')).not.toBeNull();
+  expect(
+    $('#model-results [data-path="gridfinity-bin/4u/3x5.3mf"].active'),
+  ).not.toBeNull();
+
+  // Typing a directory outside current scope falls back to dirs pane
+  await fill($('#model-search'), 'trash');
+  expect($$('#model-results [data-matched="true"]')).toHaveLength(0);
+  expect($('.pane.dirs.pane-active')).not.toBeNull();
+  expect($('#model-dirs [data-dir="trash-can"].active')).not.toBeNull();
+
+  await key($('#model-search'), 'Escape');
 });
 
 test('disables orbit damping when reduced motion is requested', async () => {

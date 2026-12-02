@@ -246,40 +246,54 @@ settings belong in another tool.
 - **Model opener:** shows the current relative 3MF path, has a visible label,
   and is at least 44px high. Disable it when no model exists. Activating it
   opens the model picker dialog.
-- **Model picker:** a native modal dialog about 80% of the viewport width
-  (never wider than the viewport minus gutters). The header stays full
-  width. The content row is two columns of about 30% / 70% of that row,
-  separated by one gap from the 8–16px spacing scale. Below the existing
-  560px breakpoint the columns stack — left full width, then right — so a
-  30% pane is not ~77px. There is no breadcrumb trail; the left column owns
-  directory navigation.
+- **Model picker:** a native modal dialog about 80% of the viewport width and
+  85% of the viewport height (bounded by viewport gutters, never scrolling as a
+  single outer sheet). The header and a single full-width fzf search field sit
+  above the columns. The content row is two independently scrollable panes of
+  about 30% / 70% of that row, separated by one gap from the 8–16px spacing
+  scale. Below the existing 560px breakpoint the panes stack — left full width,
+  then right — each retaining its own scroll container. There is no breadcrumb
+  trail; the left pane owns directory navigation.
 
-  The left column is the directory filter. It lists the dist root (label
-  `dist`) and every directory prefix implied by the current model list, in
-  stable path order. Its initial scope is the parent directory of the
-  URL-selected model, or the dist root when that model sits at the root.
-  Changing the scope updates the right column immediately and reapplies the
-  current query. The current scope is marked with the existing selected /
-  accent-subtle treatment, not a new accent.
+  The left pane is the directory filter. It lists the dist root (label `dist`)
+  and every directory prefix implied by the current model list, in stable path
+  order, and is filtered simultaneously by the single search field in
+  match-only mode. When the query is empty and the current scope is nested, a
+  sticky `../` row stays pinned at the top of the left pane to step up one
+  level. Its initial scope is the parent directory of the URL-selected model,
+  or the dist root when that model sits at the root. Choosing a directory
+  updates the right pane immediately, resets its scroll position to the top,
+  clears the search query, and keeps keyboard focus in the search field. The
+  current scope is distinguished from the active keyboard cursor so both remain
+  readable without introducing a new accent.
 
-  The right column is the fzf search field and the file list. Candidates
-  are every 3MF under the left scope recursively, not only immediate
-  children. An empty query still lists those files as full paths, so the
-  list is never an empty prompt to start typing. Empty-query and non-empty
-  query are not mutually exclusive modes. A non-empty query ranks fuzzy
-  matches on top; non-matches stay visible, dimmed, below, in stable path
-  order. Dimmed rows use the muted text color and the same reduced opacity
-  already used for disabled controls (`0.62`); do not invent a new accent
-  or token. Keyboard Arrow/Enter walks only non-dimmed matches. A dimmed
-  row remains visible and a pointer click still selects it. Enter does
-  nothing when no non-dimmed match exists. Choosing a file loads and
-  camera-fits that model and `pushState`s its relative path.
+  The right pane is the scoped file list, titled by the current scope.
+  Candidates are every 3MF under the left scope recursively, not only immediate
+  children. An empty query still lists those files as full paths, with the
+  parent prefix muted and the filename in primary text, so the list is never an
+  empty prompt to start typing. Empty-query and non-empty query are not
+  mutually exclusive modes. A non-empty query ranks optimal multi-token fuzzy
+  matches on top, favoring contiguous and tail-segment matches while penalizing
+  gaps and dropping overly sparse noise; non-matches stay visible, dimmed,
+  below, in stable path order. Dimmed rows use the muted text color and the
+  same reduced opacity already used for disabled controls (`0.62`); do not
+  invent a new accent or token. Keyboard navigation walks only non-dimmed
+  matches. A dimmed row remains visible and a pointer click still selects it.
+  Enter does nothing when no match exists in the active pane. Choosing a file
+  loads and camera-fits that model and `pushState`s its relative path.
 
-  Keyboard: the search field is focused when the dialog opens; type to
-  filter; arrows move among non-dimmed matches; Enter chooses the active
-  match; Escape dismisses and returns focus to the opener. File rows stay
-  out of the tab order. The left-column directory filter remains keyboard
-  operable with the same 2px accent focus ring.
+  Keyboard: the single search field is focused when the dialog opens and stays
+  focused through directory selection; typing filters both panes simultaneously
+  with whitespace-separated AND tokens. A virtual active pane (`dirs` by
+  default on open, switching to `files` after choosing a normal directory while
+  staying on `dirs` when stepping up through `../`, and falling back to the
+  other pane automatically when the active pane has zero matches) receives
+  navigation. `Ctrl+J`/`Ctrl+K` and `ArrowDown`/`ArrowUp` move within the
+  active pane; `Ctrl+H`/`Ctrl+L` and `Tab`/`Shift+Tab` switch between the left
+  and right panes; `Enter` confirms the active directory or file; `Escape`
+  dismisses and returns focus to the opener. Directory and file rows stay out
+  of the tab order, and the active pane is marked with an accent header rule
+  and row highlight.
 - **Grid pitch:** a stepped range control (0.5 / 1 / 2 / 5 / 10 mm, default
   1 mm) with an always-visible text readout of the minor cell size. The ground
   plane stays a fixed 400 mm square; major lines are every ten minor cells.
@@ -340,10 +354,10 @@ shape.
 - `client/src/lib/ModelPicker.svelte` owns the model opener and the
   two-column picker dialog.
 - `client/src/lib/model-tree.js` and `client/src/lib/fuzzy.js` own pure
-  directory-prefix derivation, recursive scoping, and filter ranking used
-  by the picker. Unmatched scoped paths remain in the list; ranking does
-  not drop them from the UI. There is no breadcrumb helper and no
-  match-only ranker beside `rankFiles`.
+  directory-prefix derivation, recursive scoping, optimal multi-token fuzzy
+  ranking, and directory entry building (`../` + match-only `rankDirs` for
+  directories, `rankFiles` keeping unmatched scoped files dimmed below
+  matches). There is no breadcrumb helper.
 - `client/src/lib/model-state.svelte.js` owns the model list, current
   selection, dimensions, and visible status. Selection identity is the
   router pathname, not `scad-live:model`. That storage key is not an
@@ -401,13 +415,17 @@ it in a real browser and extend the automated suite where practical:
    pathname keeps its own model and only `replaceState`s the canonical
    spelling. An automatic write must not leave an unusable path on the
    history stack, and must never be a `pushState`.
-7. Above 560px the picker content row is two columns of about 30% / 70%.
-   At 560px and below the columns stack left-then-right at full content
-   width, and the dialog remains about 80% of the viewport width. The
-   left column's initial scope is the parent of the URL-selected model.
-   An empty query lists every 3MF under that scope. Fuzzy matches sit
-   above dimmed unmatched rows; Arrow/Enter skip dimmed rows; a click on
-   a dimmed row still selects.
+7. Above 560px the picker content row is two independently scrollable panes
+   of about 30% / 70%, within a dialog about 80% wide and 85% tall. At 560px
+   and below the panes stack left-then-right at full content width, keeping
+   independent scroll containers. Scrolling the left pane does not scroll the
+   right pane. The left pane's initial scope is the parent of the
+   URL-selected model, with a sticky `../` row when nested and the query is
+   empty. Choosing a directory clears the query and keeps focus in the single
+   search input. An empty query lists every 3MF under that scope. In the
+   right pane, fuzzy matches sit above dimmed unmatched rows; keyboard
+   navigation skips dimmed rows while a click on a dimmed row still selects.
+   In the left pane, non-empty queries show only matching directories.
 8. Grid pitch remains `1 mm` on a fresh load and is absent from the URL.
    `/api`, `/models/{*path}`, and `/events` keep their current responses.
    A missing `/static/*` asset stays 404. A non-asset `*.3mf` pathname
@@ -430,9 +448,9 @@ it in a real browser and extend the automated suite where practical:
   artifact and does that one job well.
 - Don't persist selection in `localStorage` or treat `scad-live:model` as
   an authority.
-- Don't hide unmatched picker rows, require a non-empty query before
-  filenames appear, or keep empty-filter directory browsing and non-empty
-  flat search as mutually exclusive modes.
+- Don't hide unmatched file rows in the right pane, require a non-empty query
+  before filenames appear, or keep empty-filter directory browsing and
+  non-empty flat search as mutually exclusive modes.
 - Don't restore a breadcrumb trail once the left column owns directory
   scope, and don't introduce a `/view/` prefix or put model identity under
   a reserved first segment.

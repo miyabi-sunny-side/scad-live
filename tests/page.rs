@@ -370,13 +370,13 @@ async fn reloads_for_color_scheme(page: Arc<Page>, camp: Arc<Camp>) {
 }
 
 async fn picker_tab_order(page: Arc<Page>, camp: Arc<Camp>) {
-    std::fs::create_dir_all(camp.path("dist/nested")).unwrap();
+    std::fs::create_dir_all(camp.path("dist/nested/sub")).unwrap();
     std::fs::copy(
         camp.path("dist/box.3mf"),
-        camp.path("dist/nested/second.3mf"),
+        camp.path("dist/nested/sub/second.3mf"),
     )
     .unwrap();
-    page.open(&camp.url("/")).await;
+    page.open(&camp.url("/nested/sub/second.3mf")).await;
     page.until(
         "two models are listed",
         "return document.getElementById('models').dataset.count === '2';",
@@ -387,55 +387,72 @@ async fn picker_tab_order(page: Arc<Page>, camp: Arc<Camp>) {
     assert!(
         yes(
             &page,
-            "const options = [...document.querySelectorAll('#model-results [role=\"option\"]')]; \
+            "const options = [...document.querySelectorAll('#model-picker [role=\"option\"]')]; \
              return options.length > 0 && options.every((option) => option.tabIndex < 0);"
         )
         .await,
-        "an option is in the tab order"
+        "a picker option is in the tab order"
     );
 
-    page.keys(&["\u{E008}", "\u{E004}"]).await;
+    // Tab toggles between dirs and files while keeping focus on the single search input.
+    assert!(
+        yes(
+            &page,
+            "return document.querySelector('.pane.dirs.pane-active') !== null \
+                 && document.querySelector('#model-dirs [data-kind=\"parent\"].active') !== null;"
+        )
+        .await,
+        "picker did not start with dirs pane and ../ active"
+    );
+    page.keys(&["\u{E004}"]).await;
     page.until(
-        "Close has the focus",
-        "return document.activeElement === document.querySelector('#model-picker .close');",
-        Value::Null,
-    )
-    .await;
-    page.keys(&["\u{E007}"]).await;
-    page.until(
-        "the picker is closed on box.3mf",
-        "return !document.getElementById('model-picker').open \
-             && document.getElementById('models').dataset.value === 'box.3mf';",
+        "Tab switches active pane to files without moving DOM focus",
+        "return document.activeElement === document.getElementById('model-search') \
+             && document.querySelector('.pane.files.pane-active') !== null;",
         Value::Null,
     )
     .await;
 
-    open_picker(&page).await;
-    page.keys(&["\u{E004}"]).await;
+    // Ctrl+H returns to dirs; Ctrl+J moves down; Enter selects scope, clears query, and keeps focus.
+    page.keys(&["\u{E009}", "h"]).await;
     page.until(
-        "the dist crumb has the focus",
-        "return document.activeElement === document.querySelector('#model-dirs [data-dir=\"\"]');",
+        "Ctrl+H switches back to dirs pane",
+        "return document.querySelector('.pane.dirs.pane-active') !== null;",
         Value::Null,
     )
     .await;
-    page.keys(&["\u{E007}"]).await;
+    page.type_in("#model-search", "nested").await;
+    page.keys(&["\u{E009}", "j"]).await;
+    page.keys(&["\u{E009}", "k"]).await;
+    page.click("#model-dirs [data-dir=\"nested\"]").await;
     page.until(
-        "the picker stays open on box.3mf with the nested directory",
-        "return document.getElementById('model-picker').open \
-             && document.querySelector('#model-dirs [data-dir=\"nested\"]')?.checkVisibility() \
-             && document.getElementById('models').dataset.value === 'box.3mf';",
+        "clicking a directory clears the query, keeps focus on search, and activates files",
+        "return document.activeElement === document.getElementById('model-search') \
+             && document.getElementById('model-search').value === '' \
+             && document.querySelector('.pane.files.pane-active') !== null;",
+        Value::Null,
+    )
+    .await;
+
+    // Escape closes the dialog and returns focus to the model opener.
+    page.keys(&["\u{E00C}"]).await;
+    page.until(
+        "Escape closes the picker and returns focus to the opener",
+        "return !document.getElementById('model-picker').open \
+             && document.activeElement === document.getElementById('models');",
         Value::Null,
     )
     .await;
 }
 
-/// The picker's width to the window's, and its columns' widths to their row's: the left, the
-/// right, whether they share a row, whether the left fills it and the right lies below it.
+/// The picker's width and height to the window's, and its columns' widths to their row's: the left,
+/// the right, whether they share a row, whether the left fills it and the right lies below it.
 const PICKER_GEOMETRY: &str = "const dialog = document.getElementById('model-picker'); \
+    const rect = dialog.getBoundingClientRect(); \
     const row = dialog.querySelector('.columns').getBoundingClientRect(); \
     const left = dialog.querySelector('.dirs').getBoundingClientRect(); \
     const right = dialog.querySelector('.files').getBoundingClientRect(); \
-    return { ratio: dialog.getBoundingClientRect().width / innerWidth, \
+    return { ratio: rect.width / innerWidth, heightRatio: rect.height / innerHeight, \
         left: left.width / row.width, right: right.width / row.width, \
         sameRow: Math.abs(left.top - right.top) < 2, \
         leftFull: Math.abs(left.width - row.width) < 2, \
@@ -449,9 +466,107 @@ async fn picker_width(page: Arc<Page>, camp: Arc<Camp>) {
     let geometry = page.js(PICKER_GEOMETRY, Value::Null).await;
     let number = |key: &str| geometry[key].as_f64().unwrap();
     assert!((number("ratio") - 0.8).abs() < 0.005, "{geometry}");
+    assert!((number("heightRatio") - 0.85).abs() < 0.02, "{geometry}");
     assert!((number("left") - 0.3).abs() < 0.05, "{geometry}");
     assert!((number("right") - 0.7).abs() < 0.05, "{geometry}");
     assert_eq!(geometry["sameRow"], json!(true), "{geometry}");
+    page.shot("picker-light-1280").await;
+}
+
+async fn picker_independent_scroll(page: Arc<Page>, camp: Arc<Camp>) {
+    let fixture = camp.path("dist/box.3mf");
+    for group in 0..32 {
+        let dir = camp.path(&format!("dist/group-{group:02}/sub"));
+        std::fs::create_dir_all(&dir).unwrap();
+        for item in 0..2 {
+            std::fs::copy(&fixture, dir.join(format!("part-{group:02}-{item}.3mf"))).unwrap();
+        }
+    }
+    page.look("dark", 1280, 800).await;
+    page.open(&camp.url("/group-00/sub/part-00-0.3mf")).await;
+    state(&page, "Ready").await;
+    open_picker(&page).await;
+    // Switch to dist so both panes overflow independently.
+    page.click("#model-dirs [data-dir=\"\"]").await;
+    page.until(
+        "dist scope loads all models",
+        "return document.querySelectorAll('#model-results [data-kind=\"file\"]').length >= 65;",
+        Value::Null,
+    )
+    .await;
+    page.shot("picker-dark-1280").await;
+
+    let before = page
+        .js(
+            "const dialog = document.getElementById('model-picker'); \
+             const dirs = document.getElementById('model-dirs'); \
+             const results = document.getElementById('model-results'); \
+             const firstFile = results.querySelector('[data-kind=\"file\"]').getBoundingClientRect().top; \
+             return { dialogOverflows: dialog.scrollHeight > dialog.clientHeight + 1, \
+                 dirsOverflows: dirs.scrollHeight > dirs.clientHeight, \
+                 resultsOverflows: results.scrollHeight > results.clientHeight, \
+                 firstFile, resultsTop: results.scrollTop };",
+            Value::Null,
+        )
+        .await;
+    assert_eq!(before["dialogOverflows"], json!(false), "{before}");
+    assert_eq!(before["dirsOverflows"], json!(true), "{before}");
+    assert_eq!(before["resultsOverflows"], json!(true), "{before}");
+
+    // Scroll left pane to the very bottom: right pane must stay pinned at top.
+    let after_scroll = page
+        .js(
+            "const dirs = document.getElementById('model-dirs'); \
+             const results = document.getElementById('model-results'); \
+             dirs.scrollTop = dirs.scrollHeight; \
+             const firstFile = results.querySelector('[data-kind=\"file\"]').getBoundingClientRect().top; \
+             return { dirsScrollTop: dirs.scrollTop, resultsScrollTop: results.scrollTop, firstFile };",
+            Value::Null,
+        )
+        .await;
+    assert!(
+        after_scroll["dirsScrollTop"].as_f64().unwrap() > 100.0,
+        "{after_scroll}"
+    );
+    assert_eq!(after_scroll["resultsScrollTop"], json!(0), "{after_scroll}");
+    assert!(
+        (after_scroll["firstFile"].as_f64().unwrap() - before["firstFile"].as_f64().unwrap()).abs()
+            < 1.0,
+        "right pane moved when left pane scrolled: before={before} after={after_scroll}"
+    );
+
+    // Clicking the bottom-most directory shows its files immediately at the top of the right pane,
+    // keeps focus in the search input, and pins sticky ../ even when the left pane is scrolled.
+    page.click("#model-dirs [data-dir=\"group-31/sub\"]").await;
+    page.until(
+        "bottom directory files appear immediately at top of right pane with search focused",
+        "const results = document.getElementById('model-results'); \
+         const first = results.querySelector('[data-kind=\"file\"]'); \
+         const rRect = results.getBoundingClientRect(); \
+         const fRect = first?.getBoundingClientRect(); \
+         return document.activeElement === document.getElementById('model-search') \
+             && results.scrollTop === 0 \
+             && first?.dataset.path === 'group-31/sub/part-31-0.3mf' \
+             && fRect.top >= rRect.top - 1 && fRect.bottom <= rRect.bottom + 1;",
+        Value::Null,
+    )
+    .await;
+
+    let sticky = page
+        .js(
+            "const dirs = document.getElementById('model-dirs'); \
+             dirs.scrollTop = dirs.scrollHeight; \
+             const dRect = dirs.getBoundingClientRect(); \
+             const pRect = dirs.querySelector('[data-kind=\"parent\"]').getBoundingClientRect(); \
+             return { topDiff: Math.abs(pRect.top - dRect.top), visible: pRect.bottom > dRect.top };",
+            Value::Null,
+        )
+        .await;
+    assert!(
+        sticky["topDiff"].as_f64().unwrap() <= 2.0 && sticky["visible"] == json!(true),
+        "../ row did not stay sticky at top of scrolled left pane: {sticky}"
+    );
+    page.shot("picker-dark-nested-1280").await;
 }
 
 async fn picker_stacks(page: Arc<Page>, camp: Arc<Camp>) {
@@ -466,6 +581,7 @@ async fn picker_stacks(page: Arc<Page>, camp: Arc<Camp>) {
     );
     assert_eq!(geometry["leftFull"], json!(true), "{geometry}");
     assert_eq!(geometry["stacked"], json!(true), "{geometry}");
+    page.shot("picker-light-560").await;
 }
 
 async fn same_origin(page: Arc<Page>, camp: Arc<Camp>) {
@@ -652,12 +768,16 @@ fn tests() -> Vec<Test> {
             reloads_for_color_scheme
         ),
         test!(
-            "picker keeps options out of tab order and honors Close/crumb Enter",
+            "picker keeps options out of tab order and honors keyboard navigation and dir click",
             picker_tab_order
         ),
         test!(
-            "model picker dialog is about 80 percent of the viewport width",
+            "model picker dialog is about 80 percent wide and 85 percent tall",
             picker_width
+        ),
+        test!(
+            "picker panes scroll independently with sticky parent row",
+            picker_independent_scroll
         ),
         test!(
             "stacks picker columns at the 560px breakpoint",

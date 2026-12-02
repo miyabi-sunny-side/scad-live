@@ -1,3 +1,5 @@
+import { rankDirs } from './fuzzy.js';
+
 export function parentDir(dir) {
   if (!dir) return '';
   const index = dir.lastIndexOf('/');
@@ -26,4 +28,37 @@ export function filesInScope(paths, dir = '') {
   return paths
     .filter((path) => path.startsWith(prefix))
     .sort((a, b) => a.localeCompare(b));
+}
+
+/**
+ * Build left-column directory entries for the picker.
+ * Empty query prepends `../` when nested; non-empty query filters directories match-only.
+ */
+export function buildDirEntries(scopes, currentDir, query) {
+  const trimmed = query.trim();
+  const ranked = rankDirs(trimmed, scopes).map((item) => ({
+    key: `dir:${item.dir}`,
+    kind: 'dir',
+    dir: item.dir,
+    label: item.label,
+    hint: '',
+    indices: item.indices,
+  }));
+
+  if (!trimmed && currentDir) {
+    const parent = parentDir(currentDir);
+    return [
+      {
+        key: 'parent',
+        kind: 'parent',
+        dir: parent,
+        label: '../',
+        hint: parent || 'dist',
+        indices: [],
+      },
+      ...ranked,
+    ];
+  }
+
+  return ranked;
 }
